@@ -1,15 +1,25 @@
 'use client'
 
 import { LogOut, User } from 'lucide-react'
+import { supabase } from '@/lib/supabase'
+import { useRouter } from 'next/navigation'
 
 interface HeaderProps {
-  agentId: string
-  onLogout: () => void
+  email: string
+  fullName?: string | null
 }
 
-export default function Header({ agentId, onLogout }: HeaderProps) {
+export default function Header({ email, fullName }: HeaderProps) {
+  const router = useRouter()
   const now = new Date()
   const monthLabel = now.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut()
+    router.push('/')
+  }
+
+  const displayName = fullName || email
 
   return (
     <header style={{ background: '#0B1F3A' }} className="shadow-lg">
@@ -31,10 +41,10 @@ export default function Header({ agentId, onLogout }: HeaderProps) {
           <div className="flex items-center gap-3 sm:gap-4">
             <div className="hidden sm:flex items-center gap-2 text-blue-200 text-sm">
               <User size={14} />
-              <span className="font-mono text-xs bg-white/10 px-2 py-0.5 rounded">{agentId}</span>
+              <span className="text-xs text-blue-200 truncate max-w-[160px]">{displayName}</span>
             </div>
             <button
-              onClick={onLogout}
+              onClick={handleLogout}
               className="flex items-center gap-1.5 text-blue-200 hover:text-white text-sm transition-colors px-3 py-1.5 rounded-lg hover:bg-white/10"
             >
               <LogOut size={14} />

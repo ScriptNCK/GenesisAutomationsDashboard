@@ -20,6 +20,8 @@ function getMonthRange() {
 
 export default function DashboardPage() {
   const router = useRouter()
+  const [userEmail, setUserEmail] = useState('')
+  const [fullName, setFullName] = useState<string | null>(null)
   const [agentId, setAgentId] = useState('')
   const [stats, setStats] = useState<AgentStats | null>(null)
   const [monthLeads, setMonthLeads] = useState<Lead[]>([])
@@ -29,28 +31,54 @@ export default function DashboardPage() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    const id = localStorage.getItem('agent_id')
-    if (!id) {
-      router.replace('/')
-      return
-    }
-    setAgentId(id)
-    fetchData(id)
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!session) {
+        router.replace('/')
+        return
+      }
+
+      setUserEmail(session.user.email ?? '')
+
+      // Look up profile to get agent_id and name
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('agent_id, full_name')
+        .eq('id', session.user.id)
+        .single()
+
+      if (profileError || !profile) {
+        setError('No agent profile found for this account. Contact your administrator.')
+        setLoading(false)
+        return
+      }
+
+      setFullName(profile.full_name)
+      setAgentId(profile.agent_id)
+      fetchData(profile.agent_id)
+    })
+
+    // Listen for auth changes (e.g. session expiry)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') router.replace('/')
+    })
+
+    return () => subscription.unsubscribe()
   }, [router])
 
   const fetchData = async (id: string) => {
     try {
       const { start, end } = getMonthRange()
 
+      const twelveMonthsAgo = new Date()
+      twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12)
+
       const [statsRes, monthRes, recentRes, trendRes] = await Promise.all([
-        // Stats view — filtered by agent_id only (view may already scope by month)
         supabase
           .from('agent_lead_stats')
           .select('*')
           .eq('agent_id', id)
           .maybeSingle(),
 
-        // All leads in current calendar month for metric computation
         supabase
           .from('lead_scores')
           .select('*')
@@ -59,7 +87,6 @@ export default function DashboardPage() {
           .lte('created_at', end)
           .order('created_at', { ascending: false }),
 
-        // Most recent 20 leads (no date filter)
         supabase
           .from('lead_scores')
           .select('*')
@@ -67,54 +94,47 @@ export default function DashboardPage() {
           .order('created_at', { ascending: false })
           .limit(20),
 
-        // Last 12 months for trend chart
         supabase
           .from('lead_scores')
           .select('score, created_at, monthly_management_fee')
           .eq('agent_id', id)
-          .gte(
-            'created_at',
-            new Date(new Date().setMonth(new Date().getMonth() - 12)).toISOString()
-          )
+          .gte('created_at', twelveMonthsAgo.toISOString())
           .order('created_at', { ascending: true }),
       ])
 
-      if (statsRes.data) setStats(statsRes.data)
-      if (monthRes.data) setMonthLeads(monthRes.data)
+      if (statsRes.data)  setStats(statsRes.data)
+      if (monthRes.data)  setMonthLeads(monthRes.data)
       if (recentRes.data) setRecentLeads(recentRes.data)
-      if (trendRes.data) setTrendLeads(trendRes.data as typeof trendLeads)
+      if (trendRes.data)  setTrendLeads(trendRes.data as typeof trendLeads)
 
-      // Log any non-critical errors for debugging
-      if (statsRes.error) console.warn('agent_lead_stats:', statsRes.error.message)
-      if (monthRes.error) console.warn('month leads:', monthRes.error.message)
-      if (recentRes.error) console.warn('recent leads:', recentRes.error.message)
-      if (trendRes.error) console.warn('trend data:', trendRes.error.message)
+      if (statsRes.error)  console.warn('agent_lead_stats:', statsRes.error.message)
+      if (monthRes.error)  console.warn('month leads:',       monthRes.error.message)
+      if (recentRes.error) console.warn('recent leads:',      recentRes.error.message)
+      if (trendRes.error)  console.warn('trend data:',        trendRes.error.message)
     } catch (err) {
       console.error(err)
-      setError('Failed to load dashboard data. Check your Supabase connection.')
+      setError('Failed to load dashboard data. Check your connection.')
     } finally {
       setLoading(false)
     }
   }
 
-  // Derive all lead-based metrics from month-filtered lead_scores
   const derived = useMemo(() => {
-    const hot = monthLeads.filter((l) => l.priority === 'Hot').length
-    const warm = monthLeads.filter((l) => l.priority === 'Warm').length
-    const cold = monthLeads.filter((l) => l.priority === 'Cold').length
-    const vacant = monthLeads.filter((l) => l.vacant).length
-    const fullManagement = monthLeads.filter((l) => l.management_type === 'Full Management').length
-    const tenantFind = monthLeads.filter((l) => l.management_type === 'Tenant Find').length
-    const totalScore = monthLeads.reduce((s, l) => s + (l.score || 0), 0)
-    const avgScore = monthLeads.length > 0 ? Math.round((totalScore / monthLeads.length) * 10) / 10 : 0
+    const hot          = monthLeads.filter(l => l.priority === 'Hot').length
+    const warm         = monthLeads.filter(l => l.priority === 'Warm').length
+    const cold         = monthLeads.filter(l => l.priority === 'Cold').length
+    const vacant       = monthLeads.filter(l => l.vacant).length
+    const fullManagement = monthLeads.filter(l => l.management_type === 'Full Management').length
+    const tenantFind   = monthLeads.filter(l => l.management_type === 'Tenant Find').length
+    const totalScore   = monthLeads.reduce((s, l) => s + (l.score || 0), 0)
+    const avgScore     = monthLeads.length > 0 ? Math.round((totalScore / monthLeads.length) * 10) / 10 : 0
     const totalPipeline = monthLeads.reduce((s, l) => s + (l.monthly_management_fee || 0), 0)
     return { hot, warm, cold, vacant, fullManagement, tenantFind, avgScore, totalPipeline }
   }, [monthLeads])
 
-  // Build monthly trend data grouped by month
   const trendData = useMemo<TrendDataPoint[]>(() => {
     const map: Record<string, { totalScore: number; count: number }> = {}
-    trendLeads.forEach((lead) => {
+    trendLeads.forEach(lead => {
       const d = new Date(lead.created_at)
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
       if (!map[key]) map[key] = { totalScore: 0, count: 0 }
@@ -124,16 +144,11 @@ export default function DashboardPage() {
     return Object.entries(map)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, v]) => ({
-        month: new Date(`${key}-01`).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }),
-        avgScore: v.count > 0 ? Math.round((v.totalScore / v.count) * 10) / 10 : 0,
+        month:      new Date(`${key}-01`).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }),
+        avgScore:   v.count > 0 ? Math.round((v.totalScore / v.count) * 10) / 10 : 0,
         totalLeads: v.count,
       }))
   }, [trendLeads])
-
-  const handleLogout = () => {
-    localStorage.removeItem('agent_id')
-    router.push('/')
-  }
 
   if (loading) {
     return (
@@ -156,11 +171,11 @@ export default function DashboardPage() {
           <p className="text-red-500 font-medium mb-2">Something went wrong</p>
           <p className="text-gray-500 text-sm mb-6">{error}</p>
           <button
-            onClick={() => window.location.reload()}
+            onClick={() => { supabase.auth.signOut(); router.push('/') }}
             className="px-5 py-2 rounded-lg text-white text-sm font-medium"
             style={{ background: '#0B1F3A' }}
           >
-            Retry
+            Back to login
           </button>
         </div>
       </div>
@@ -169,7 +184,7 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Header agentId={agentId} onLogout={handleLogout} />
+      <Header email={userEmail} fullName={fullName} />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         <ValueBanner
           callsHandled={stats?.total_calls_handled ?? 0}

@@ -2,30 +2,39 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { supabase } from '@/lib/supabase'
 
 export default function LoginPage() {
   const router = useRouter()
-  const [agentId, setAgentId] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
   const [checking, setChecking] = useState(true)
 
   useEffect(() => {
-    const existing = localStorage.getItem('agent_id')
-    if (existing) {
-      router.replace('/dashboard')
-    } else {
-      setChecking(false)
-    }
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) router.replace('/dashboard')
+      else setChecking(false)
+    })
   }, [router])
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
-    const id = agentId.trim()
-    if (!id) {
-      setError('Please enter your Agent ID')
+    setError('')
+    setLoading(true)
+
+    const { error: authError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    })
+
+    if (authError) {
+      setError('Invalid email or password')
+      setLoading(false)
       return
     }
-    localStorage.setItem('agent_id', id)
+
     router.push('/dashboard')
   }
 
@@ -43,7 +52,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 px-4">
       <div className="w-full max-w-md">
-        {/* Logo / Brand */}
+        {/* Brand */}
         <div className="text-center mb-8">
           <div
             className="inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4 shadow-lg"
@@ -63,26 +72,51 @@ export default function LoginPage() {
           <h2 className="text-lg font-semibold text-gray-800 mb-6">Sign in to your dashboard</h2>
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label htmlFor="agentId" className="block text-sm font-medium text-gray-700 mb-1.5">
-                Agent ID
+              <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1.5">
+                Email address
               </label>
               <input
-                id="agentId"
-                type="text"
-                value={agentId}
-                onChange={e => { setAgentId(e.target.value); setError('') }}
-                placeholder="Enter your agent ID"
+                id="email"
+                type="email"
+                value={email}
+                onChange={e => { setEmail(e.target.value); setError('') }}
+                placeholder="you@example.com"
+                required
                 className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
                 autoFocus
               />
-              {error && <p className="text-red-500 text-xs mt-1.5">{error}</p>}
             </div>
+            <div>
+              <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1.5">
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                value={password}
+                onChange={e => { setPassword(e.target.value); setError('') }}
+                placeholder="••••••••"
+                required
+                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+              />
+            </div>
+
+            {error && (
+              <p className="text-red-500 text-xs bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+                {error}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="w-full py-2.5 px-4 rounded-lg text-white text-sm font-medium transition hover:opacity-90 active:scale-95"
+              disabled={loading}
+              className="w-full py-2.5 px-4 rounded-lg text-white text-sm font-medium transition hover:opacity-90 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               style={{ background: '#0B1F3A' }}
             >
-              Access Dashboard
+              {loading && (
+                <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              )}
+              {loading ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
         </div>
